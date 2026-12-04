@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,12 +48,13 @@ class LowResBlur : Transformation {
 fun GlassBackdrop(imageUrl: String?, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val t = rememberInfiniteTransition(label = "bg")
-    val a by t.animateFloat(
+    val phase = t.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse),
         label = "a"
     )
-    Box(modifier.fillMaxSize().background(Color(0xFF0B0B1A))) {
+    // Own graphics layer: the endless animation below only re-draws this layer, never the screen above it.
+    Box(modifier.fillMaxSize().graphicsLayer { }.background(Color(0xFF0B0B1A))) {
         Crossfade(targetState = imageUrl, animationSpec = tween(900), label = "bd") { url ->
             if (!url.isNullOrBlank()) {
                 val req = remember(url) {
@@ -72,6 +74,7 @@ fun GlassBackdrop(imageUrl: String?, modifier: Modifier = Modifier) {
                 brush = Brush.radialGradient(listOf(c, Color.Transparent), Offset(cx, cy), r),
                 radius = r, center = Offset(cx, cy)
             )
+            val a = phase.value   // read while drawing, so nothing recomposes each frame
             val w = size.width
             val h = size.height
             blob(Color(0xFF7A5CFF).copy(alpha = 0.50f), w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * a), w * 0.8f)

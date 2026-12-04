@@ -1,5 +1,7 @@
 package com.animeglass.app.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,10 +49,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import com.animeglass.app.Anime
 import com.animeglass.app.Character
-import com.animeglass.app.JikanApi
+import com.animeglass.app.AniListApi
 import com.animeglass.app.compact
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -60,12 +62,22 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val uri = LocalUriHandler.current
 
-    var chars by remember(a.id) { mutableStateOf<List<Character>>(emptyList()) }
-    LaunchedEffect(a.id) { runCatching { chars = JikanApi.characters(a.id) } }
+    // null = still loading, empty = failed / none
+    var chars by remember(a.id) { mutableStateOf<List<Character>?>(null) }
+    LaunchedEffect(a.id) {
+        chars = try {
+            AniListApi.characters(a.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
     var expanded by remember(a.id) { mutableStateOf(false) }
+    val seen = remember(a.id) { HashSet<Int>() }
 
     Box(Modifier.fillMaxSize()) {
-        GlassBackdrop(a.image)
+        GlassBackdrop(a.imageLarge)
 
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -73,12 +85,14 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.fillMaxWidth().reveal(seen, 0),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Box(Modifier.width(210.dp).glass(RoundedCornerShape(30.dp), 20.dp).padding(7.dp)) {
-                        AsyncImage(
-                            model = a.image, contentDescription = a.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(24.dp))
+                        Poster(
+                            a.imageLarge, a.title,
+                            Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(24.dp))
                         )
                     }
                     Spacer(Modifier.height(16.dp))
@@ -90,7 +104,10 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
             }
 
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().reveal(seen, 1),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Stat("Score", a.score?.let { String.format("%.2f", it) } ?: "–", Modifier.weight(1f), star = true)
                     Stat("Rank", a.rank?.let { "#$it" } ?: "–", Modifier.weight(1f))
                     Stat("Popularity", a.popularity?.let { "#$it" } ?: "–", Modifier.weight(1f))
@@ -102,8 +119,9 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
             if (trailer != null) {
                 item {
                     Row(
-                        Modifier.fillMaxWidth().glass(RoundedCornerShape(50), 10.dp, 1.4f)
-                            .clickable { uri.openUri(trailer) }.padding(14.dp),
+                        Modifier.fillMaxWidth().reveal(seen, 2)
+                            .springClick(0.95f) { uri.openUri(trailer) }
+                            .glass(RoundedCornerShape(50), 10.dp, 1.4f).padding(14.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -117,6 +135,7 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
             if (a.genres.isNotEmpty()) {
                 item {
                     FlowRow(
+                        modifier = Modifier.reveal(seen, 3),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) { a.genres.forEach { GlassChip(it) } }
@@ -127,8 +146,11 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
             if (!synopsis.isNullOrBlank()) {
                 item {
                     Column(
-                        Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp))
-                            .clickable { expanded = !expanded }.padding(18.dp)
+                        Modifier.fillMaxWidth().reveal(seen, 4)
+                            .springClick(0.98f) { expanded = !expanded }
+                            .glass(RoundedCornerShape(26.dp))
+                            .animateContentSize()
+                            .padding(18.dp)
                     ) {
                         Text("Synopsis", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Spacer(Modifier.height(8.dp))
@@ -153,11 +175,10 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
                     a.season?.let { s -> "Season" to listOfNotNull(s, a.year?.toString()).joinToString(" ") },
                     a.duration?.let { "Duration" to it },
                     a.studios.takeIf { it.isNotEmpty() }?.let { "Studio" to it.joinToString() },
-                    a.source?.let { "Source" to it },
-                    a.rating?.let { "Rating" to it }
+                    a.source?.let { "Source" to it }
                 )
                 Column(
-                    Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp)).padding(18.dp),
+                    Modifier.fillMaxWidth().reveal(seen, 5).glass(RoundedCornerShape(26.dp)).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Information", fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -170,35 +191,42 @@ fun DetailScreen(a: Anime, onBack: () -> Unit) {
                 }
             }
 
-            if (chars.isNotEmpty()) {
+            val characters = chars
+            if (characters == null || characters.isNotEmpty()) {
                 item {
-                    Text("Characters", fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.padding(start = 4.dp))
+                    Text(
+                        "Characters", fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                        modifier = Modifier.padding(start = 4.dp).reveal(seen, 6)
+                    )
                 }
                 item {
                     LazyRow(
+                        modifier = Modifier.reveal(seen, 7),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
-                        items(chars) { c ->
-                            Column(
-                                Modifier.width(110.dp).glass(RoundedCornerShape(22.dp), 8.dp, 0.8f).padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                AsyncImage(
-                                    model = c.image, contentDescription = c.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(0.75f).clip(RoundedCornerShape(16.dp))
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    c.name, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    c.voice ?: c.role, fontSize = 10.sp, color = Color.White.copy(0.6f),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
+                        if (characters == null) {
+                            items(4) { CharacterSkeleton() }
+                        } else {
+                            items(characters) { c ->
+                                Column(
+                                    Modifier.width(110.dp).glass(RoundedCornerShape(22.dp), 8.dp, 0.8f).padding(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Poster(
+                                        c.image, c.name,
+                                        Modifier.fillMaxWidth().aspectRatio(0.75f).clip(RoundedCornerShape(16.dp))
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        c.name, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        c.voice ?: c.role, fontSize = 10.sp, color = Color.White.copy(0.6f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -227,5 +255,28 @@ private fun Stat(label: String, value: String, modifier: Modifier, star: Boolean
             Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
         Text(label, color = Color.White.copy(0.6f), fontSize = 11.sp)
+    }
+}
+
+/** Entrance animation that plays once per section, the first time it appears. */
+@Composable
+private fun Modifier.reveal(seen: MutableSet<Int>, index: Int): Modifier =
+    staggerIn(index, remember { seen.add(index) })
+
+@Composable
+private fun CharacterSkeleton() {
+    Column(
+        Modifier.width(110.dp).glass(RoundedCornerShape(22.dp), 8.dp, 0.8f).shimmer().padding(6.dp)
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(0.75f)
+                .clip(RoundedCornerShape(16.dp)).background(Color.White.copy(0.08f))
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier.fillMaxWidth(0.8f).height(10.dp).align(Alignment.CenterHorizontally)
+                .clip(RoundedCornerShape(5.dp)).background(Color.White.copy(0.12f))
+        )
+        Spacer(Modifier.height(14.dp))
     }
 }

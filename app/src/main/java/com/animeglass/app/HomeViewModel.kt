@@ -10,11 +10,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Category(val label: String, val path: String) {
-    TOP("Top", "/top/anime"),
-    AIRING("Airing", "/top/anime?filter=airing"),
-    POPULAR("Popular", "/top/anime?filter=bypopularity"),
-    UPCOMING("Soon", "/top/anime?filter=upcoming")
+enum class Category(
+    val label: String,
+    val sort: String,
+    val status: String? = null,
+    val minPopularity: Int? = null
+) {
+    TOP("Top", "SCORE_DESC", minPopularity = 10_000),
+    AIRING("Airing", "POPULARITY_DESC", status = "RELEASING"),
+    POPULAR("Popular", "POPULARITY_DESC"),
+    UPCOMING("Soon", "POPULARITY_DESC", status = "NOT_YET_RELEASED")
 }
 
 class HomeViewModel : ViewModel() {
@@ -24,59 +29,85 @@ class HomeViewModel : ViewModel() {
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
 
+    private class Snapshot(val items: List<Anime>, val page: Int, val hasNext: Boolean)
+
+    private val cache = HashMap<Category, Snapshot>()
+    private val seen = HashSet<Int>()
+
     private var page = 1
     private var hasNext = true
     private var generation = 0
     private var job: Job? = null
     private var searchJob: Job? = null
 
-    init { reload() }
+    init { reset(useCache = false) }
+
+    /** True the first time a card is shown, so it plays its entrance animation only once. */
+    fun markSeen(id: Int): Boolean = seen.add(id)
 
     fun selectCategory(c: Category) {
         category = c
         query = ""
-        reload()
+        searchJob?.cancel()
+        reset(useCache = true)
     }
 
     fun onQueryChange(q: String) {
+        if (q == query) return
         query = q
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            delay(550)
-            reload()
+            delay(450)
+            reset(useCache = true)
         }
     }
 
-    fun reload() {
+    fun retry() {
+        if (items.isEmpty()) reset(useCache = false) else loadMore()
+    }
+
+    private fun reset(useCache: Boolean) {
         job?.cancel()
         generation++
+        seen.clear()
+        error = null
+        loading = false
+        val snap = if (useCache && query.isBlank()) cache[category] else null
+        if (snap != null) {
+            items = snap.items
+            page = snap.page
+            hasNext = snap.hasNext
+            return
+        }
         items = emptyList()
         page = 1
         hasNext = true
-        loading = false
-        error = null
         loadMore()
     }
 
     fun loadMore() {
         if (loading || !hasNext) return
         val gen = generation
+        val q = query.trim()
+        val cat = category
+        val requestPage = page
+        loading = true
+        error = null
         job = viewModelScope.launch {
-            loading = true
-            error = null
             try {
                 val (list, next) =
-                    if (query.isBlank()) JikanApi.list(category.path, page)
-                    else JikanApi.search(query.trim(), page)
+                    if (q.isEmpty()) AniListApi.browse(cat, requestPage)
+                    else AniListApi.search(q, requestPage)
                 if (gen == generation) {
                     items = (items + list).distinctBy { it.id }
                     hasNext = next
-                    page++
+                    page = requestPage + 1
+                    if (q.isEmpty()) cache[cat] = Snapshot(items, page, hasNext)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (gen == generation) error = e.message ?: "Network error"
+                if (gen == generation) error = e.message ?: "Something went wrong"
             } finally {
                 if (gen == generation) loading = false
             }
