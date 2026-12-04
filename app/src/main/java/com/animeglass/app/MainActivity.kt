@@ -60,8 +60,7 @@ private fun App(vm: HomeViewModel) {
             transitionSpec = {
                 val slide = spring<IntOffset>(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                    visibilityThreshold = IntOffset.VisibilityThreshold
+                    stiffness = Spring.StiffnessMediumLow
                 )
                 if (targetState != null) {
                     // opening: detail slides in over the list, list drifts away
